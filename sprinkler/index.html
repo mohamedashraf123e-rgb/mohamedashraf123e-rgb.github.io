@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>نموذج 3D لشبكة الرشاشات</title>
+<meta name="theme-color" content="#0e1622">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="شبكة الرشاشات 3D">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
 <style>
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin:0; padding:0; height:100%; overflow:hidden; font-family: system-ui, "Segoe UI", Tahoma, Arial, sans-serif; background:#0e1622; color:#eef3f8; }
@@ -52,6 +60,13 @@
     #info { bottom:212px; }
     button.mode { font-size:14px; padding:10px 6px; }
   }
+  #pwa { display:none; bottom:196px; right:10px; left:10px; z-index:25; max-width:560px; }
+  #pwa.show { display:block; }
+  #pwa p { margin:0 0 8px; font-size:14px; line-height:1.7; color:#e6eef7; }
+  #pwa .ready { color:#7bf1a8; font-weight:800; }
+  #installBtn { border:0; background:#d62828; color:#fff; padding:11px 16px; border-radius:999px; font-size:15px; font-weight:800; cursor:pointer; font-family:inherit; }
+  #pwaClose { position:absolute; top:8px; left:10px; border:0; background:transparent; color:#fff; font-size:20px; cursor:pointer; }
+  @media (max-width:640px) { #pwa { bottom:212px; } }
 </style>
 </head>
 <body>
@@ -111,6 +126,11 @@
   </div>
 </div>
 <div class="panel" id="hint">اسحب للتدوير، وقرّب صوبعين للتكبير، ودوس على محبس أو رشاش لمعلوماته</div>
+<div class="panel" id="pwa" role="status">
+  <button id="pwaClose" aria-label="إغلاق">×</button>
+  <p id="pwaText">جاري تجهيز النموذج للعمل من غير نت…</p>
+  <button id="installBtn" style="display:none">ثبّت النموذج على موبايلك</button>
+</div>
 <div class="panel" id="stats">جاري تجهيز النموذج…</div>
 
 <script>
@@ -780,6 +800,56 @@
   try { init(); } catch (e) { showError(e && e.message ? e.message : 'فشل بدء العرض'); }
 })();
 
+</script>
+<script>
+(function () {
+  var box = document.getElementById('pwa');
+  var text = document.getElementById('pwaText');
+  var btn = document.getElementById('installBtn');
+  var close = document.getElementById('pwaClose');
+  var deferredPrompt = null;
+  var offlineReady = false;
+  var standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  function show() { if (box) box.classList.add('show'); }
+  function render() {
+    if (!box || !text) return;
+    if (standalone) {
+      text.innerHTML = '<span class="ready">النموذج مثبت على موبايلك وجاهز للعمل من غير نت.</span>';
+      btn.style.display = 'none'; show(); return;
+    }
+    if (offlineReady) {
+      text.innerHTML = '<span class="ready">جاهز للعمل من غير نت.</span> ' +
+        (deferredPrompt ? 'ثبّته على موبايلك عشان تفتحه من الشاشة الرئيسية.' :
+          'للتثبيت: افتح قائمة المتصفح واختر «إضافة إلى الشاشة الرئيسية».');
+      btn.style.display = deferredPrompt ? 'inline-block' : 'none';
+      show();
+    }
+  }
+  if (close) close.addEventListener('click', function () { box.classList.remove('show'); });
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault(); deferredPrompt = e; render();
+  });
+  window.addEventListener('appinstalled', function () {
+    deferredPrompt = null; standalone = true; render();
+  });
+  if (btn) btn.addEventListener('click', function () {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    deferredPrompt.userChoice.then(function () { deferredPrompt = null; render(); }).catch(function () {});
+  });
+  // Service worker only works over http(s); opening the file directly fails quietly.
+  if (!('serviceWorker' in navigator) || !/^https?:$/.test(window.location.protocol)) return;
+  window.addEventListener('load', function () {
+    navigator.serviceWorker.register('sw.js').then(function () {
+      return navigator.serviceWorker.ready;
+    }).then(function () {
+      if (!('caches' in window)) { offlineReady = true; render(); return; }
+      return caches.match('index.html', { ignoreSearch: true }).then(function (hit) {
+        offlineReady = !!hit; render();
+      });
+    }).catch(function () { /* offline support unavailable; model still works online */ });
+  });
+})();
 </script>
 </body>
 </html>
