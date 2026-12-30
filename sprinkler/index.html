@@ -26,7 +26,19 @@
   input[type=range] { width:100%; height:34px; accent-color:#e63946; }
   #stats { bottom:10px; right:10px; left:10px; font-size:13px; line-height:1.7; color:#dbe6f2; }
   #stats b { color:#fff; }
-  #hint { bottom:74px; left:10px; font-size:12.5px; color:#b9c8da; }
+  #hint { display:none; }
+  #toolbar { bottom:82px; right:10px; left:10px; padding:8px 10px; }
+  .toolrow { display:flex; gap:6px; overflow-x:auto; padding:2px 0; scrollbar-width:none; }
+  .toolrow::-webkit-scrollbar { display:none; }
+  .toolabel { flex:0 0 auto; align-self:center; font-size:12.5px; font-weight:800; color:#ffd166; }
+  button.chip { flex:0 0 auto; border:1px solid rgba(255,255,255,.22); background:#1b2a40; color:#eef3f8; padding:8px 12px; border-radius:999px; font-size:13.5px; font-weight:700; cursor:pointer; font-family:inherit; }
+  button.chip.active { background:#0e7490; border-color:#67e8f9; color:#fff; }
+  button.chip.off { opacity:.45; }
+  #info { display:none; bottom:196px; right:10px; left:10px; max-width:520px; z-index:20; }
+  #info.show { display:block; }
+  #info h2 { margin:0 0 4px; font-size:17px; color:#ffd166; }
+  #info p { margin:0; font-size:14px; line-height:1.7; color:#e6eef7; }
+  #infoClose { position:absolute; top:8px; left:10px; border:0; background:transparent; color:#fff; font-size:20px; cursor:pointer; }
   #error { display:none; top:190px; right:10px; left:10px; z-index:30; background:rgba(120,20,20,.95); border-color:#ff8a8a; font-size:15px; line-height:1.7; font-weight:700; }
   @media (max-width:640px) {
     #header h1 { font-size:16px; }
@@ -36,6 +48,8 @@
     #error { top:204px; }
     #hint { display:none; }
     #stats { font-size:12px; }
+    #toolbar { bottom:96px; }
+    #info { bottom:212px; }
     button.mode { font-size:14px; padding:10px 6px; }
   }
 </style>
@@ -77,7 +91,26 @@
   </div>
 </div>
 
-<div class="panel" id="hint">اسحب للتدوير، وقرّب صوبعين أو استخدم العجلة للتكبير</div>
+<div class="panel" id="info"><button id="infoClose" aria-label="إغلاق">×</button><h2 id="infoTitle"></h2><p id="infoBody"></p></div>
+<div class="panel" id="toolbar">
+  <div class="toolrow" id="zones">
+    <span class="toolabel">المناطق:</span>
+    <button class="chip zone active" data-zone="all">الكل</button>
+    <button class="chip zone" data-zone="left">الشمال</button>
+    <button class="chip zone" data-zone="center">الوسط</button>
+    <button class="chip zone" data-zone="right">اليمين</button>
+    <button class="chip zone" data-zone="rooms">الغرف</button>
+    <button class="chip zone" data-zone="valves">المحابس</button>
+  </div>
+  <div class="toolrow" id="layers">
+    <span class="toolabel">الطبقات:</span>
+    <button class="chip layer active" data-layer="pipes">المواسير</button>
+    <button class="chip layer active" data-layer="heads">الرشاشات</button>
+    <button class="chip layer active" data-layer="building">المبنى والغرف</button>
+    <button class="chip active" id="flowToggle">حركة المياه</button>
+  </div>
+</div>
+<div class="panel" id="hint">اسحب للتدوير، وقرّب صوبعين للتكبير، ودوس على محبس أو رشاش لمعلوماته</div>
 <div class="panel" id="stats">جاري تجهيز النموذج…</div>
 
 <script>
@@ -226,6 +259,23 @@
   ];
 
   var renderer, scene, camera, buildingGroup, networkGroup, rootGroup;
+  var pipesGroup, headsGroup, flowGroup, flowDots = [], flowPaths = [], pickables = [];
+  var layers = { pipes: true, heads: true, building: true };
+  var flowOn = true, flowTime = 0;
+  var ZONES = {
+    all:    { name: 'الكل',    cx: 29.5, cz: 11.2, radius: 82, box: null },
+    left:   { name: 'الشمال',  cx: 9,    cz: 11.2, radius: 44, box: [0, 0, 20, 22.4] },
+    center: { name: 'الوسط',   cx: 29.5, cz: 11.2, radius: 44, box: [20, 0, 40, 22.4] },
+    right:  { name: 'اليمين',  cx: 49.5, cz: 11.2, radius: 44, box: [40, 0, 59.05, 22.4] },
+    rooms:  { name: 'الغرف',   cx: 47.5, cz: 4,    radius: 38, box: [36, 0, 59.05, 8.5] },
+    valves: { name: 'المحابس', cx: 2,    cz: 11.2, radius: 42, box: [-4, 0, 8, 22.4] }
+  };
+  var zone = 'all';
+  try {
+    var zp = new URLSearchParams(window.location.search).get('zone');
+    if (zp && ZONES[zp]) zone = zp;
+  } catch (e) {}
+  var coordX = null, coordZ = null, pipeY = 5.5;
   var theta = -0.35, phi = 0.85, radius = 82; // v4: same orientation as drawing, left=left
   var target = null;
 
@@ -276,6 +326,11 @@
     rootGroup = new THREE.Group();
     buildingGroup = new THREE.Group();
     networkGroup = new THREE.Group();
+    pipesGroup = new THREE.Group();
+    headsGroup = new THREE.Group();
+    flowGroup = new THREE.Group();
+    networkGroup.add(pipesGroup); networkGroup.add(headsGroup); networkGroup.add(flowGroup);
+    pickables = []; flowPaths = []; flowDots = [];
     rootGroup.add(buildingGroup); rootGroup.add(networkGroup);
     scene.add(rootGroup);
 
@@ -283,6 +338,15 @@
     var sx = L / 59.05, sz = W / 22.4;
     function X(x) { return (x - 59.05 / 2) * sx; }
     function Z(dy) { return (dy - 11.2) * sz; }  // drawing top = back (-z)
+    coordX = X; coordZ = Z; pipeY = P;
+    function tag(mesh, title, body) {
+      mesh.userData.info = { title: title, body: body };
+      pickables.push(mesh);
+      return mesh;
+    }
+    function flowPath(x1, y1, z1, x2, y2, z2) {
+      flowPaths.push({ a: new THREE.Vector3(x1, y1, z1), b: new THREE.Vector3(x2, y2, z2) });
+    }
     var wallMat = mat(0x9fb6cc, { transparent: true, opacity: 0.22, side: THREE.DoubleSide });
     var roofMat = mat(0x7e97ad, { transparent: true, opacity: 0.10, side: THREE.DoubleSide });
     var floorMat = mat(0x2a3646);
@@ -354,49 +418,67 @@
       pts = pts.filter(function (v, i) { return pts.indexOf(v) === i; }).sort(function (a, c) { return a - c; });
       for (var i = 0; i + 1 < pts.length; i++) {
         var dia = branchDia(b[0], pts[i], pts[i + 1]);
-        pipe(networkGroup, X(pts[i]), P, Z(b[0]), X(pts[i + 1]), P, Z(b[0]), 0.035 + dia * 0.035, redMat);
+        tag(pipe(pipesGroup, X(pts[i]), P, Z(b[0]), X(pts[i + 1]), P, Z(b[0]), 0.035 + dia * 0.035, redMat),
+            'خط فرعي (برانش) ' + dia + ' بوصة',
+            'يغذي رؤوس الرشاشات على هذا الصف. القطر متدرج كما بالرسمة من 2 بوصة قرب الخط العرضي إلى 1 بوصة عند الطرف. البرانشات الستة وضدهم غير مربوطة في المنتصف.');
+        var crossX = (b[2] <= 27.71 || b[0] >= 17) && b[1] < 30 ? 12.0 : 47.54;
+        if (pts[i + 1] <= crossX) flowPath(X(pts[i + 1]), P, Z(b[0]), X(pts[i]), P, Z(b[0]));
+        else if (pts[i] >= crossX) flowPath(X(pts[i]), P, Z(b[0]), X(pts[i + 1]), P, Z(b[0]));
       }
     });
     // end caps at unconnected branch ends + label
     [2,5,8,11,14,17].forEach(function (yy) {
       [27.71,30.93].forEach(function (xx) {
         var cap = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 8), darkRedMat);
-        cap.position.set(X(xx), P, Z(yy)); networkGroup.add(cap);
+        cap.position.set(X(xx), P, Z(yy)); pipesGroup.add(cap);
       });
     });
-    label(networkGroup, 'البرانشات مش مربوطة ببعض', X(29.32), P + 1.3, Z(9.5), 9);
+    label(pipesGroup, 'البرانشات مش مربوطة ببعض', X(29.32), P + 1.3, Z(9.5), 9);
     [[55.35,14,17],[58.51,14,17]].forEach(function (d) {
-      pipe(networkGroup, X(d[0]), P, Z(d[1]), X(d[0]), P, Z(d[2]), 0.07, redMat);
+      tag(pipe(pipesGroup, X(d[0]), P, Z(d[1]), X(d[0]), P, Z(d[2]), 0.07, redMat),
+          'نزول 1 بوصة للغرف الصغيرة', 'وصلة فرعية تنزل بالشبكة إلى الغرف الصغيرة في الطرف الأيمن كما بالرسمة.');
+      flowPath(X(d[0]), P, Z(d[1]), X(d[0]), P, Z(d[2]));
     });
     [[12.0,[[0.1,2,4],[2,5,4],[5,8,3],[8,11,3],[11,14,2.5],[14,17,2],[17,20.2,1.5]]],
      [47.54,[[0.1,2,4],[2,5,4],[5,8,4],[8,11,3],[11,14,2.5],[14,17.3,2]]]].forEach(function (c) {
       c[1].forEach(function (seg) {
-        pipe(networkGroup, X(c[0]), P, Z(seg[0]), X(c[0]), P, Z(seg[1]), 0.04 + seg[2] * 0.035, darkRedMat);
+        tag(pipe(pipesGroup, X(c[0]), P, Z(seg[0]), X(c[0]), P, Z(seg[1]), 0.04 + seg[2] * 0.035, darkRedMat),
+            'خط عرضي رئيسي ' + seg[2] + ' بوصة',
+            'يوزع المياه على الخطوط الفرعية. القطر متدرج كما بالرسمة كلما ابتعد عن الخط الرئيسي العلوي.');
+        flowPath(X(c[0]), P, Z(seg[0]), X(c[0]), P, Z(seg[1]));
       });
     });
-    pipe(networkGroup, X(-4), P, Z(0.1), X(47.54), P, Z(0.1), 0.18, darkRedMat);
-    label(networkGroup, 'رئيسي 4 بوصة', X(24), P + 0.9, Z(0.1), 8);
-    pipe(networkGroup, X(-3), 1.0, Z(22.35), X(59.05), 1.0, Z(22.35), 0.22, darkRedMat);
-    [4,16,28,40,52].forEach(function (sx2) { pipe(networkGroup, X(sx2), 0, Z(22.35), X(sx2), 1.0, Z(22.35), 0.05, colMat); });
-    label(networkGroup, 'رئيسي 6 بوصة', X(30), 2.1, Z(22.35), 8);
+    tag(pipe(pipesGroup, X(-4), P, Z(0.1), X(47.54), P, Z(0.1), 0.18, darkRedMat),
+        'الخط الرئيسي العلوي 4 بوصة', 'ينقل المياه بطول الصالة ويغذي الخطين العرضيين. القطر 4 بوصة كما بالرسمة.');
+    flowPath(X(-4), P, Z(0.1), X(47.54), P, Z(0.1));
+    label(pipesGroup, 'رئيسي 4 بوصة', X(24), P + 0.9, Z(0.1), 8);
+    tag(pipe(pipesGroup, X(-3), 1.0, Z(22.35), X(59.05), 1.0, Z(22.35), 0.22, darkRedMat),
+        'الخط الرئيسي السفلي 6 بوصة', 'الخط الرئيسي أسفل الصالة بقطر 6 بوصة كما بالرسمة، وعليه محبس OS&Y.');
+    flowPath(X(-3), 1.0, Z(22.35), X(59.05), 1.0, Z(22.35));
+    [4,16,28,40,52].forEach(function (sx2) { pipe(pipesGroup, X(sx2), 0, Z(22.35), X(sx2), 1.0, Z(22.35), 0.05, colMat); });
+    label(pipesGroup, 'رئيسي 6 بوصة', X(30), 2.1, Z(22.35), 8);
     // OS&Y bypass loop as drawn
-    pipe(networkGroup, X(-0.6), 1.0, Z(22.35), X(-0.6), 1.85, Z(22.35), 0.09, darkRedMat);
-    pipe(networkGroup, X(-0.6), 1.85, Z(22.35), X(1.0), 1.85, Z(22.35), 0.09, darkRedMat);
-    pipe(networkGroup, X(1.0), 1.85, Z(22.35), X(1.0), 1.0, Z(22.35), 0.09, darkRedMat);
+    pipe(pipesGroup, X(-0.6), 1.0, Z(22.35), X(-0.6), 1.85, Z(22.35), 0.09, darkRedMat);
+    pipe(pipesGroup, X(-0.6), 1.85, Z(22.35), X(1.0), 1.85, Z(22.35), 0.09, darkRedMat);
+    pipe(pipesGroup, X(1.0), 1.85, Z(22.35), X(1.0), 1.0, Z(22.35), 0.09, darkRedMat);
     // green end points at bottom of both cross mains
     [[12.0,20.2],[47.54,17.3]].forEach(function (g) {
       var sph = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), mat(0x16a34a));
-      sph.position.set(X(g[0]), P, Z(g[1])); networkGroup.add(sph);
+      sph.position.set(X(g[0]), P, Z(g[1])); pipesGroup.add(sph);
     });
     // 1.5" stub off 6" main bottom-right (not a riser to the network)
-    pipe(networkGroup, X(57.8), 1.0, Z(22.35), X(57.8), 1.0, Z(23.3), 0.07, darkRedMat);
-    label(networkGroup, '1.5 بوصة', X(57.8), 1.9, Z(23.3), 6);
-    box(networkGroup, 0.7, 0.9, 0.7, X(-0.9), P, Z(0.1), mat(0x1f9d55));
-    label(networkGroup, 'محبس Z.C.V 4 بوصة', X(-0.9), P + 1.2, Z(0.1), 8);
-    box(networkGroup, 0.7, 0.7, 0.7, X(1.2), P, Z(0.1), mat(0x22c55e));
-    label(networkGroup, 'FHR', X(1.2), P + 1.2, Z(0.1), 5);
-    box(networkGroup, 0.8, 1.0, 0.8, X(0.2), 1.0, Z(22.35), mat(0x1f9d55));
-    label(networkGroup, 'محبس OS&Y', X(0.2), 2.6, Z(22.35), 7);
+    tag(pipe(pipesGroup, X(57.8), 1.0, Z(22.35), X(57.8), 1.0, Z(23.3), 0.07, darkRedMat),
+        'وصلة 1.5 بوصة', 'وصلة قصيرة من الخط الرئيسي السفلي 6 بوصة أسفل اليمين كما بالرسمة، ونصها مقصوص في اللوحة.');
+    label(pipesGroup, '1.5 بوصة', X(57.8), 1.9, Z(23.3), 6);
+    tag(box(pipesGroup, 0.9, 1.1, 0.9, X(-0.9), P, Z(0.1), mat(0x1f9d55)),
+        'محبس Z.C.V — 4 بوصة', 'محبس تحكم في منطقة الشبكة على الخط الرئيسي العلوي 4 بوصة، خارج الحائط الأيسر كما بالرسمة.');
+    label(pipesGroup, 'محبس Z.C.V 4 بوصة', X(-0.9), P + 1.2, Z(0.1), 8);
+    tag(box(pipesGroup, 0.9, 0.9, 0.9, X(1.2), P, Z(0.1), mat(0x22c55e)),
+        'نقطة FHR', 'نقطة بكرة خرطوم الحريق المرسومة بجوار محبس Z.C.V أعلى اليسار.');
+    label(pipesGroup, 'FHR', X(1.2), P + 1.2, Z(0.1), 5);
+    tag(box(pipesGroup, 1.0, 1.2, 1.0, X(0.2), 1.0, Z(22.35), mat(0x1f9d55)),
+        'محبس OS&Y', 'محبس بوابة بساق خارجية على الخط الرئيسي السفلي 6 بوصة أسفل اليسار، وحوله لوب بايباس كما بالرسمة.');
+    label(pipesGroup, 'محبس OS&Y', X(0.2), 2.6, Z(22.35), 7);
 
     var n = SPRINKLERS.length;
     var drops = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.035, 0.035, 0.35, 6), redMat, n);
@@ -411,8 +493,24 @@
       m4.makeTranslation(px, P - 0.37, pz); discs.setMatrixAt(s2, m4);
       m4.makeTranslation(px, P - 0.46, pz); bulbs.setMatrixAt(s2, m4);
     }
-    networkGroup.add(drops); networkGroup.add(discs); networkGroup.add(bulbs);
-    buildingGroup.visible = mode !== 3;
+    headsGroup.add(drops); headsGroup.add(discs); headsGroup.add(bulbs);
+    [drops, discs, bulbs].forEach(function (im) {
+      im.userData.isHead = true;
+      pickables.push(im);
+    });
+    // water flow dots
+    var dotGeo = new THREE.SphereGeometry(0.11, 8, 6);
+    var dotMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    var NDOTS = 110;
+    for (var di = 0; di < NDOTS; di++) {
+      var dot = new THREE.Mesh(dotGeo, dotMat);
+      dot.userData.path = di % Math.max(1, flowPaths.length);
+      dot.userData.phase = (di * 0.618) % 1;
+      flowGroup.add(dot);
+      flowDots.push(dot);
+    }
+    applyLayers();
+    applyZone(false);
     updateStats();
   }
 
@@ -420,12 +518,84 @@
     var el = document.getElementById('stats');
     if (!el) return;
     var names = { 1: 'عرض تقريبي', 2: 'ضبط دقيق', 3: 'الشبكة فقط' };
-    el.innerHTML = '<b>الوضع:</b> ' + names[mode] +
+    el.innerHTML = '<b>الوضع:</b> ' + names[mode] + ' &nbsp;|&nbsp; <b>المنطقة:</b> ' + ZONES[zone].name +
       ' &nbsp;|&nbsp; <b>الرشاشات:</b> ' + SPRINKLERS.length +
       ' &nbsp;|&nbsp; <b>الصالة:</b> ' + params.length.toFixed(0) + '×' + params.width.toFixed(1) + ' م' +
       ' &nbsp;|&nbsp; <b>السقف:</b> ' + params.ceiling.toFixed(1) + ' م' +
       ' &nbsp;|&nbsp; <b>المواسير:</b> ' + Math.min(params.pipe, params.ceiling - 0.3).toFixed(1) + ' م' +
       '<br>الأقطار كما بالرسمة: علوي 4 بوصة، سفلي 6 بوصة، عرضي 4 إلى 1.5/2، فرعي 2 إلى 1. نموذج تقريبي للعرض، وليس للتنفيذ.';
+  }
+
+  function applyLayers() {
+    if (pipesGroup) pipesGroup.visible = layers.pipes;
+    if (headsGroup) headsGroup.visible = layers.heads;
+    if (flowGroup) flowGroup.visible = layers.pipes && flowOn;
+    if (buildingGroup) buildingGroup.visible = layers.building && mode !== 3;
+  }
+  function applyZone(moveCamera) {
+    if (!rootGroup || !coordX) return;
+    var old = rootGroup.getObjectByName('zoneHighlight');
+    if (old) rootGroup.remove(old);
+    var z = ZONES[zone];
+    if (z.box) {
+      var w = Math.abs(coordX(z.box[2]) - coordX(z.box[0]));
+      var d = Math.abs(coordZ(z.box[3]) - coordZ(z.box[1]));
+      var hl = new THREE.Mesh(new THREE.BoxGeometry(w, 0.15, d),
+        new THREE.MeshBasicMaterial({ color: 0xfacc15, transparent: true, opacity: 0.20, depthWrite: false }));
+      hl.name = 'zoneHighlight';
+      hl.position.set((coordX(z.box[0]) + coordX(z.box[2])) / 2, 0.12,
+                      (coordZ(z.box[1]) + coordZ(z.box[3])) / 2);
+      rootGroup.add(hl);
+    }
+    if (moveCamera && target) {
+      target.set(coordX(z.cx), 2.2, coordZ(z.cz));
+      radius = z.radius; theta = -0.35; phi = 0.85;
+      updateCamera();
+    }
+    var zb = document.querySelectorAll('button.zone');
+    for (var i = 0; i < zb.length; i++)
+      zb[i].classList.toggle('active', zb[i].getAttribute('data-zone') === zone);
+  }
+  function showInfo(title, body) {
+    document.getElementById('infoTitle').textContent = title;
+    document.getElementById('infoBody').textContent = body;
+    document.getElementById('info').className = 'panel show';
+  }
+  function pickAt(clientX, clientY) {
+    if (!camera || !pickables.length) return;
+    var mouse = new THREE.Vector2((clientX / window.innerWidth) * 2 - 1,
+                                  -(clientY / window.innerHeight) * 2 + 1);
+    var ray = new THREE.Raycaster();
+    ray.setFromCamera(mouse, camera);
+    var visible = pickables.filter(function (o) {
+      var n = o;
+      while (n) { if (!n.visible) return false; n = n.parent; }
+      return true;
+    });
+    var hits = ray.intersectObjects(visible, false);
+    if (!hits.length) return;
+    var hit = hits[0];
+    if (hit.object.userData.isHead) {
+      var idx = (typeof hit.instanceId === 'number') ? hit.instanceId : -1;
+      var pos = idx >= 0 && SPRINKLERS[idx] ? SPRINKLERS[idx] : null;
+      showInfo('رأس رشاش حريق',
+        'رأس من 114 رأسًا ظاهرة في اللوحة (الجدول يذكر 117).' +
+        (pos ? ' موضعه التقريبي من الرسمة: ' + pos[0].toFixed(1) + ' م من الحائط الأيسر، و' + pos[1].toFixed(1) + ' م من الحائط العلوي.' : '') +
+        ' يفتح بالحرارة ويرش المياه على المنطقة أسفله.');
+    } else if (hit.object.userData.info) {
+      showInfo(hit.object.userData.info.title, hit.object.userData.info.body);
+    }
+  }
+  function updateFlow(dt) {
+    if (!flowGroup || !flowGroup.visible || !flowPaths.length) return;
+    flowTime += dt;
+    for (var i = 0; i < flowDots.length; i++) {
+      var dot = flowDots[i];
+      var path = flowPaths[dot.userData.path % flowPaths.length];
+      var len = path.a.distanceTo(path.b);
+      var t = (dot.userData.phase + flowTime * 2.2 / Math.max(1, len)) % 1;
+      dot.position.copy(path.a).lerp(path.b, t);
+    }
   }
 
   function updateCamera() {
@@ -438,8 +608,10 @@
   function initControls(dom) {
     var pointers = {};
     var lastPinch = 0;
+    var downAt = null;
     dom.addEventListener('pointerdown', function (e) {
       pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      downAt = { x: e.clientX, y: e.clientY, t: Date.now() };
       if (dom.setPointerCapture) { try { dom.setPointerCapture(e.pointerId); } catch (err) {} }
     });
     dom.addEventListener('pointermove', function (e) {
@@ -457,22 +629,28 @@
         var d = Math.hypot(a.x - b.x, a.y - b.y);
         if (lastPinch > 0 && d > 0) {
           radius *= lastPinch / d;
-          radius = Math.max(18, Math.min(180, radius));
+          radius = Math.max(10, Math.min(180, radius));
         }
         lastPinch = d;
       }
       updateCamera();
     });
     function endPointer(e) {
+      var wasSingle = Object.keys(pointers).length === 1;
       delete pointers[e.pointerId];
       if (Object.keys(pointers).length < 2) lastPinch = 0;
+      if (wasSingle && downAt && Date.now() - downAt.t < 400 &&
+          Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 7) {
+        pickAt(e.clientX, e.clientY);
+      }
+      downAt = null;
     }
     dom.addEventListener('pointerup', endPointer);
     dom.addEventListener('pointercancel', endPointer);
     dom.addEventListener('wheel', function (e) {
       e.preventDefault();
       radius *= e.deltaY > 0 ? 1.1 : 0.9;
-      radius = Math.max(18, Math.min(180, radius));
+      radius = Math.max(10, Math.min(180, radius));
       updateCamera();
     }, { passive: false });
   }
@@ -506,6 +684,7 @@
     scene.add(fill);
 
     buildScene();
+    applyZone(true);
     updateCamera();
     initControls(renderer.domElement);
     window.__modelStarted = true;
@@ -517,8 +696,12 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
+    var lastT = Date.now();
     (function animate() {
       requestAnimationFrame(animate);
+      var now = Date.now();
+      updateFlow(Math.min(0.05, (now - lastT) / 1000));
+      lastT = now;
       renderer.render(scene, camera);
     })();
   }
@@ -531,10 +714,46 @@
       for (var k = 0; k < buttons.length; k++) buttons[k].classList.remove('active');
       this.classList.add('active');
       document.getElementById('controls').className = 'panel' + (mode === 2 ? ' show' : '');
-      if (buildingGroup) buildingGroup.visible = mode !== 3;
+      applyLayers();
       updateStats();
     });
   }
+
+  // Zone buttons (also set ?zone= for QR links)
+  var zoneButtons = document.querySelectorAll('button.zone');
+  for (var zi = 0; zi < zoneButtons.length; zi++) {
+    zoneButtons[zi].addEventListener('click', function () {
+      zone = this.getAttribute('data-zone');
+      try {
+        var u = new URL(window.location.href);
+        if (zone === 'all') u.searchParams.delete('zone');
+        else u.searchParams.set('zone', zone);
+        window.history.replaceState(null, '', u.toString());
+      } catch (e) {}
+      applyZone(true);
+      updateStats();
+    });
+  }
+  // Layer toggles + flow
+  var layerButtons = document.querySelectorAll('button.layer');
+  for (var li = 0; li < layerButtons.length; li++) {
+    layerButtons[li].addEventListener('click', function () {
+      var key = this.getAttribute('data-layer');
+      layers[key] = !layers[key];
+      this.classList.toggle('active', layers[key]);
+      this.classList.toggle('off', !layers[key]);
+      applyLayers();
+    });
+  }
+  document.getElementById('flowToggle').addEventListener('click', function () {
+    flowOn = !flowOn;
+    this.classList.toggle('active', flowOn);
+    this.classList.toggle('off', !flowOn);
+    applyLayers();
+  });
+  document.getElementById('infoClose').addEventListener('click', function () {
+    document.getElementById('info').className = 'panel';
+  });
 
   // Sliders
   function bindSlider(id, outId, key, fmt) {
