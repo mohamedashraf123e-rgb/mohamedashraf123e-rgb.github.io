@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>استيراد الرسومات وعرضها 3D</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Tahoma,Arial,sans-serif;background:#0e1622;color:#eaf1f8}
+header{padding:14px 16px 8px}h1{font-size:20px;margin:0 0 4px}.sub{color:#9db4c9;font-size:13px;line-height:1.7}
+main{padding:8px 12px 24px;max-width:900px;margin:auto}
+.card{background:#16263c;border:1px solid #27405e;border-radius:16px;padding:14px;margin:10px 0}
+.card h2{font-size:16px;margin:0 0 10px}
+button,.btn{display:inline-block;background:#d62828;color:#fff;border:0;border-radius:12px;padding:12px 16px;font-size:15px;font-weight:700;cursor:pointer;text-decoration:none;margin:4px 2px}
+button.alt{background:#27405e}button:disabled{opacity:.45}
+#viewWrap{position:relative;background:#0a111c;border-radius:16px;overflow:hidden;border:1px solid #27405e}
+canvas{display:block;width:100%;height:56vh;touch-action:none}
+#hint{position:absolute;bottom:8px;right:10px;background:rgba(10,17,28,.75);padding:5px 10px;border-radius:9px;font-size:12px;color:#c8d8e8}
+#msg{white-space:pre-line;line-height:1.9;font-size:14px}
+#msg.warn{color:#ffd166}#msg.err{color:#ff8fa3}#msg.ok{color:#8ce8b0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px}
+.stat{background:#0e1a2b;border-radius:12px;padding:10px;text-align:center}.stat b{display:block;font-size:20px}.stat span{font-size:12px;color:#9db4c9}
+label.layer{display:flex;align-items:center;gap:8px;padding:7px 4px;border-bottom:1px solid #22364f;font-size:14px}
+.dot{width:14px;height:14px;border-radius:50%;flex:none}
+small{color:#9db4c9;line-height:1.8;display:block}
+ol{line-height:2;margin:6px 0;padding-right:22px}
+.conv{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:9px 0;border-bottom:1px solid #22364f}
+.conv .from{font-weight:800;background:#0e1a2b;padding:6px 12px;border-radius:9px}
+.conv .arrow{color:#ffd166;font-weight:800}
+.conv button{padding:9px 13px;font-size:14px}
+#pdfFrame{width:100%;height:50vh;border:0;border-radius:12px;display:none;background:#fff}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<header>
+<h1>استيراد الرسومات وعرضها 3D</h1>
+<div class="sub">استورد رسمة DXF أو PDF فيكتور أو JSON، شوفها ثلاثية الأبعاد على موبايلك، وحوّلها لصيغ تانية. كل الشغل بيتم على جهازك من غير خادم.</div>
+</header>
+<main>
+<div class="card">
+<h2>١) استيراد ملف</h2>
+<label class="btn" for="file">📂 اختر ملف DXF / PDF / JSON / DWG</label>
+<input type="file" id="file" accept=".dxf,.pdf,.json,.dwg">
+<a class="btn" style="background:#27405e" href="sample.dxf" download>⬇ ملف DXF تجريبي</a>
+<small>جرّب الأول بالملف التجريبي: صالة ومواسير ورؤوس ونصوص أقطار. بعد تحميله اختره من زر الاستيراد.</small>
+<div id="msg">لسه مفيش ملف مستورد.</div>
+</div>
+
+<div id="viewWrap"><canvas id="cv"></canvas><div id="hint">اسحب للتدوير • قرّب بصابعين للتكبير</div></div>
+<div style="margin:8px 0">
+<button class="alt" id="reset">إعادة ضبط العرض</button>
+<button class="alt" id="top">منظر علوي</button>
+<button class="alt" id="iso">منظر مجسّم</button>
+</div>
+<iframe id="pdfFrame" title="معاينة PDF"></iframe>
+
+<div class="card"><h2>ملخص العناصر</h2><div class="grid" id="stats"></div></div>
+<div class="card"><h2>الطبقات</h2><div id="layers"><small>هتظهر هنا بعد الاستيراد، وتقدر تظهر وتخفي كل طبقة.</small></div></div>
+
+<div class="card">
+<h2>٢) تحويل من صيغة لصيغة</h2>
+<div class="conv"><span class="from">DXF / PDF / JSON</span><span class="arrow">←</span>
+<button id="toJson" disabled>JSON (الصيغة الوسيطة)</button>
+<button id="toCsvHeads" disabled>CSV الرؤوس</button>
+<button id="toCsvPipes" disabled>CSV المواسير</button>
+<button id="toSvg" disabled>SVG للمسقط</button></div>
+<small>التحويلات دي بتشتغل على آخر ملف مستورد ومعروض. JSON بالصيغة المتفق عليها: meta وheads وpipes وvalves وrooms وzones وnotes مع confidence وneedsReview، وأي قطر غير مؤكد يفضل فاضي ومتعلم «محتاج مراجعة».</small>
+<div class="conv"><span class="from">JSON</span><span class="arrow">←</span><span>استورده من زر الاستيراد فوق وهيتعرض 3D على طول</span></div>
+<div class="conv"><span class="from">PDF فيكتور</span><span class="arrow">←</span><span>يتحلل في المتصفح ويتحول JSON من الزر اللي فوق. لو الـPDF صورة ممسوحة مش فيكتور، هيتعرض كخلفية للمراجعة بس ومش هنخترع منه عناصر.</span></div>
+</div>
+
+<div class="card">
+<h2>٣) ملف DWG؟ حوّله الأول</h2>
+<div>صيغة DWG مغلقة ومش بتتقرأ مباشرة في المتصفح، فمش هندّعي قراءتها. حوّلها من أوتوكاد في دقيقة:</div>
+<ol>
+<li>افتح الملف في أوتوكاد.</li>
+<li>من قائمة File اختر Save As، وغيّر نوع الملف إلى DXF، واحفظ. أو اكتب أمر <b>DXFOUT</b> في سطر الأوامر.</li>
+<li>أو للـPDF الفيكتور: أمر <b>PLOT</b> واختر الطابعة DWG To PDF.</li>
+<li>ارجع هنا واستورد ملف الـDXF أو الـPDF الناتج.</li>
+</ol>
+<small>تحويل DWG إلى DXF أو PDF بيتم في أوتوكاد نفسه، مش هنا، لأن الصيغة مغلقة. أي تحويل غير مدعوم هنقوله صراحة بدل ما ندّعيه.</small>
+</div>
+</main>
+
+<script>
+'use strict';
+/* ===== PARSER_START: pure logic, testable in Node ===== */
+var ACI={1:'#ff3b30',2:'#ffd60a',3:'#30d158',4:'#64d2ff',5:'#0a84ff',6:'#ff375f',7:'#eaf1f8',8:'#8e8e93',9:'#c7c7cc'};
+function aciColor(n){return ACI[n]||'#9db4c9';}
+function parseDXF(text){
+  var lines=text.split(/\r?\n/),pairs=[];
+  for(var i=0;i+1<lines.length;i+=2){var code=parseInt(lines[i].trim(),10);if(isNaN(code))continue;pairs.push([code,lines[i+1]]);}
+  var layers={},blocks={},entities=[],section=null,cur=null,curBlock=null,poly=null,inLayer=false;
+  function flush(){if(cur){(curBlock?blocks[curBlock]:entities).push(cur);cur=null;}}
+  for(var j=0;j<pairs.length;j++){
+    var c=pairs[j][0],v=pairs[j][1].trim();
+    if(c===0){
+      if(v==='SECTION'){section='?';continue;}
+      if(v==='ENDSEC'){flush();section=null;curBlock=null;poly=null;continue;}
+      if(v==='EOF'){flush();break;}
+      if(section==='BLOCKS'&&v==='BLOCK'){flush();curBlock='__pending__';cur={type:'__blockhead'};continue;}
+      if(section==='BLOCKS'&&v==='ENDBLK'){flush();curBlock=null;continue;}
+      if(section==='TABLES'){inLayer=(v==='LAYER');continue;}
+      if(v==='VERTEX'&&poly){cur={type:'VERTEX',x:0,y:0};continue;}
+      if(v==='SEQEND'){flush();poly=null;continue;}
+      flush();
+      if(['LINE','LWPOLYLINE','POLYLINE','CIRCLE','ARC','TEXT','MTEXT','INSERT','POINT'].indexOf(v)>=0){
+        cur={type:v,layer:'0',color:null,pts:[],text:'',name:'',x:0,y:0,x2:0,y2:0,r:0,a1:0,a2:0,sx:1,sy:1,rot:0,closed:false};
+        if(v==='POLYLINE')poly=cur;
+      }
+      continue;
+    }
+    if(section==='?'&&c===2){section=v;continue;}
+    if(section==='TABLES'&&c===2&&!cur){/* layer name handled below */}
+    if(!cur){
+      if(section==='TABLES'&&inLayer&&c===2)layers[v]=layers[v]||{name:v,color:null};
+      if(section==='TABLES'&&inLayer&&c===62){var ks=Object.keys(layers);if(ks.length)layers[ks[ks.length-1]].color=parseInt(v,10);}
+      continue;
+    }
+    if(cur.type==='__blockhead'){if(c===2){curBlock=v;blocks[v]=blocks[v]||[];}continue;}
+    switch(c){
+      case 8:cur.layer=v;break;
+      case 62:cur.color=parseInt(v,10);break;
+      case 2:if(cur.type==='INSERT')cur.name=v;break;
+      case 1:cur.text+=v;break;
+      case 3:cur.text+=v;break;
+      case 10:cur.x=parseFloat(v);if(cur.type==='LWPOLYLINE')cur.pts.push([parseFloat(v),0]);break;
+      case 20:cur.y=parseFloat(v);if(cur.type==='LWPOLYLINE'&&cur.pts.length)cur.pts[cur.pts.length-1][1]=parseFloat(v);break;
+      case 11:cur.x2=parseFloat(v);break;
+      case 21:cur.y2=parseFloat(v);break;
+      case 40:cur.r=parseFloat(v);break;
+      case 41:cur.sx=parseFloat(v);break;
+      case 42:cur.sy=parseFloat(v);break;
+      case 50:cur.rot=parseFloat(v);break;
+      case 51:cur.a1=parseFloat(v);break;
+      case 70:if(cur.type==='LWPOLYLINE'||cur.type==='POLYLINE')cur.closed=(parseInt(v,10)&1)===1;break;
+    }
+    if(cur.type==='ARC'){if(c===50)cur.a1=parseFloat(v);if(c===51)cur.a2=parseFloat(v);}
+  }
+  flush();
+  // attach VERTEX pts to preceding POLYLINE
+  var out=[];
+  entities.forEach(function(e){
+    if(e.type==='VERTEX'){var p=out[out.length-1];if(p&&p.type==='POLYLINE')p.pts.push([e.x,e.y]);return;}
+    out.push(e);
+  });
+  // expand INSERTs (one level, with scale/rotation)
+  var expanded=[];
+  out.forEach(function(e){
+    if(e.type==='INSERT'&&blocks[e.name]){
+      var rad=(e.rot||0)*Math.PI/180,cos=Math.cos(rad),sin=Math.sin(rad);
+      blocks[e.name].forEach(function(b){
+        var t=JSON.parse(JSON.stringify(b));
+        function tr(px,py){var X=px*(e.sx||1),Y=py*(e.sy||1);return[e.x+X*cos-Y*sin,e.y+X*sin+Y*cos];}
+        var p0=tr(t.x||0,t.y||0);t.x=p0[0];t.y=p0[1];
+        var p1=tr(t.x2||0,t.y2||0);t.x2=p1[0];t.y2=p1[1];
+        t.pts=(t.pts||[]).map(function(p){return tr(p[0],p[1]);});
+        t.r=(t.r||0)*Math.abs(e.sx||1);
+        if(!t.layer||t.layer==='0')t.layer=e.layer;
+        t.fromBlock=e.name;expanded.push(t);
+      });
+      expanded.push({type:'INSERT_MARK',layer:e.layer,color:e.color,x:e.x,y:e.y,name:e.name,pts:[],text:''});
+    }else expanded.push(e);
+  });
+  return{entities:expanded,layers:layers,blocks:Object.keys(blocks)};
+}
+function entityPoints(e){
+  if(e.type==='LINE')return[[e.x,e.y],[e.x2,e.y2]];
+  if(e.type==='LWPOLYLINE'||e.type==='POLYLINE')return e.pts;
+  if(e.type==='CIRCLE'||e.type==='ARC'){
+    var pts=[],a1=e.type==='ARC'?e.a1:0,a2=e.type==='ARC'?e.a2:360;
+    if(a2<a1)a2+=360;var n=Math.max(12,Math.round((a2-a1)/10));
+    for(var i=0;i<=n;i++){var a=(a1+(a2-a1)*i/n)*Math.PI/180;pts.push([e.x+e.r*Math.cos(a),e.y+e.r*Math.sin(a)]);}
+    return pts;
+  }
+  return[[e.x,e.y]];
+}
+function classify(parsed,fileName){
+  var ents=parsed.entities,bbox={minX:1e18,minY:1e18,maxX:-1e18,maxY:-1e18};
+  ents.forEach(function(e){entityPoints(e).forEach(function(p){
+    if(p[0]<bbox.minX)bbox.minX=p[0];if(p[0]>bbox.maxX)bbox.maxX=p[0];
+    if(p[1]<bbox.minY)bbox.minY=p[1];if(p[1]>bbox.maxY)bbox.maxY=p[1];});});
+  var diag=Math.hypot(bbox.maxX-bbox.minX,bbox.maxY-bbox.minY)||1;
+  var heads=[],pipes=[],valves=[],rooms=[],notes=[],draw=[];
+  var texts=ents.filter(function(e){return e.type==='TEXT'||e.type==='MTEXT';});
+  function layerColor(e){if(e.color!=null&&e.color!==256)return e.color;
+    var L=parsed.layers[e.layer];return L?L.color:null;}
+  ents.forEach(function(e,idx){
+    var col=layerColor(e),pts=entityPoints(e),kind='other';
+    var lname=(e.layer||'').toUpperCase();
+    if(e.type==='CIRCLE'&&e.r>0&&e.r<diag*0.01&&!e.fromBlock){kind='head';
+      heads.push({id:'H'+(heads.length+1),x:+e.x.toFixed(3),y:+e.y.toFixed(3),zone:null,confidence:0.7,needsReview:true,layer:e.layer});}
+    else if(e.type==='LINE'||e.type==='LWPOLYLINE'||e.type==='POLYLINE'||e.type==='ARC'){
+      var isPipe=/PIPE|SPR|FIRE|رشاش|حريق/.test(lname)||col===1;
+      kind=isPipe?'pipe':'boundary';
+      if(isPipe)pipes.push({id:'P'+(pipes.length+1),points:pts.map(function(p){return[+p[0].toFixed(3),+p[1].toFixed(3)];}),
+        diameterInch:null,type:'branch',zone:null,confidence:0.6,needsReview:true,layer:e.layer});
+      else if(e.closed&&pts.length>2)rooms.push({name:e.layer||'room',polygon:pts.map(function(p){return[+p[0].toFixed(3),+p[1].toFixed(3)];})});
+    }
+    else if(e.type==='TEXT'||e.type==='MTEXT'){kind='text';
+      if(/Z\.?C\.?V|OS&Y|FHR/i.test(e.text))valves.push({id:'V'+(valves.length+1),label:e.text.trim(),x:+e.x.toFixed(3),y:+e.y.toFixed(3),confidence:0.8,needsReview:true});
+    }
+    else if(e.type==='INSERT_MARK'){kind='insert';
+      valves.push({id:'V'+(valves.length+1),label:e.name,x:+e.x.toFixed(3),y:+e.y.toFixed(3),confidence:0.5,needsReview:true});}
+    draw.push({pts:pts,closed:!!e.closed||e.type==='CIRCLE',kind:kind,layer:e.layer||'0',
+      color:aciColor(col),text:(e.type==='TEXT'||e.type==='MTEXT')?e.text.replace(/\\P/g,' ').replace(/[{}]/g,''):'',
+      x:e.x,y:e.y});
+  });
+  // diameters only from explicit inch texts near a pipe; otherwise stay null
+  texts.forEach(function(t){
+    var m=t.text.match(/(\d+(?:\.\d+)?)\s*(?:"|inch|بوصة)/i);if(!m)return;
+    var best=null,bd=diag*0.08;
+    pipes.forEach(function(p){p.points.forEach(function(pt){
+      var d=Math.hypot(pt[0]-t.x,pt[1]-t.y);if(d<bd){bd=d;best=p;}});});
+    if(best&&best.diameterInch==null){best.diameterInch=parseFloat(m[1]);best.confidence=0.75;}
+    else notes.push('نص قطر "'+t.text.trim()+'" لم يُربط بماسورة مؤكدة — محتاج مراجعة');
+  });
+  if(heads.length)notes.push('الدوائر الصغيرة معلّمة كرؤوس محتملة وتحتاج تأكيدًا من الرسمة');
+  if(pipes.some(function(p){return p.diameterInch==null;}))notes.push('مواسير بلا قطر مؤكد من نص صريح — diameterInch فارغ ومحتاج مراجعة');
+  var model={meta:{file:fileName||'',units:'drawing-units',scale:null,
+      hall:{width:+(bbox.maxX-bbox.minX).toFixed(3),height:+(bbox.maxY-bbox.minY).toFixed(3)},
+      source:'DXF import prototype',bbox:bbox},
+    heads:heads,pipes:pipes,valves:valves,rooms:rooms,zones:[],notes:notes};
+  return{model:model,draw:draw,bbox:bbox};
+}
+function modelToDraw(model){
+  var draw=[],bbox={minX:1e18,minY:1e18,maxX:-1e18,maxY:-1e18};
+  function upd(p){if(p[0]<bbox.minX)bbox.minX=p[0];if(p[0]>bbox.maxX)bbox.maxX=p[0];
+    if(p[1]<bbox.minY)bbox.minY=p[1];if(p[1]>bbox.maxY)bbox.maxY=p[1];}
+  (model.rooms||[]).forEach(function(r){r.polygon.forEach(upd);
+    draw.push({pts:r.polygon,closed:true,kind:'boundary',layer:'rooms',color:'#8e8e93',text:'',x:0,y:0});});
+  (model.pipes||[]).forEach(function(p){p.points.forEach(upd);
+    draw.push({pts:p.points,closed:false,kind:'pipe',layer:p.layer||'pipes',color:'#ff3b30',text:'',x:0,y:0});});
+  (model.heads||[]).forEach(function(h){upd([h.x,h.y]);
+    var pts=[];for(var i=0;i<=16;i++){var a=i/16*2*Math.PI;pts.push([h.x+0.25*Math.cos(a),h.y+0.25*Math.sin(a)]);}
+    draw.push({pts:pts,closed:true,kind:'head',layer:'heads',color:'#0a84ff',text:'',x:h.x,y:h.y});});
+  (model.valves||[]).forEach(function(v){upd([v.x,v.y]);
+    draw.push({pts:[[v.x,v.y]],closed:false,kind:'text',layer:'valves',color:'#ffd60a',text:v.label||'',x:v.x,y:v.y});});
+  if(bbox.minX>bbox.maxX)bbox={minX:0,minY:0,maxX:1,maxY:1};
+  return{draw:draw,bbox:bbox};
+}
+/* ===== PARSER_END ===== */
+
+var state={draw:[],bbox:null,model:null,hidden:{},az:-0.6,el:0.9,zoom:1,panX:0,panY:0,fileName:''};
+var cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+var msg=document.getElementById('msg');
+function say(t,cls){msg.textContent=t;msg.className=cls||'';}
+function resize(){var r=cv.getBoundingClientRect(),d=Math.min(devicePixelRatio||1,2);
+  cv.width=r.width*d;cv.height=r.height*d;draw();}
+addEventListener('resize',resize);
+function project(p,cx,cy,scale){
+  var x=p[0]-cx,y=p[1]-cy;
+  var ca=Math.cos(state.az),sa=Math.sin(state.az);
+  var X=x*ca-y*sa,Y=x*sa+y*ca;
+  var ce=Math.cos(state.el),se=Math.sin(state.el);
+  return[X*scale,-(Y*se)*scale,Y*ce];
+}
+function draw(){
+  var W=cv.width,H=cv.height;ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#0a111c';ctx.fillRect(0,0,W,H);
+  if(!state.draw.length){ctx.fillStyle='#9db4c9';ctx.font=(15*Math.min(devicePixelRatio||1,2))+'px system-ui';
+    ctx.textAlign='center';ctx.fillText('استورد ملف DXF أو JSON عشان يظهر هنا',W/2,H/2);return;}
+  var b=state.bbox,cx=(b.minX+b.maxX)/2,cy=(b.minY+b.maxY)/2;
+  var span=Math.max(b.maxX-b.minX,b.maxY-b.minY)||1;
+  var scale=Math.min(W,H)*0.82/span*state.zoom;
+  var items=[];
+  state.draw.forEach(function(d){
+    if(state.hidden[d.layer])return;
+    var pp=d.pts.map(function(p){return project(p,cx,cy,scale);});
+    var depth=pp.reduce(function(s,p){return s+p[2];},0)/Math.max(pp.length,1);
+    items.push({d:d,pp:pp,depth:depth});
+  });
+  items.sort(function(a,b2){return a.depth-b2.depth;});
+  var dpr=Math.min(devicePixelRatio||1,2);
+  items.forEach(function(it){
+    var d=it.d,pp=it.pp;
+    ctx.strokeStyle=d.kind==='head'?'#64d2ff':d.kind==='pipe'?'#ff5147':d.kind==='boundary'?'#7d93ab':d.color;
+    ctx.lineWidth=(d.kind==='pipe'?2.4:1.4)*dpr;
+    ctx.setLineDash(d.kind==='other'?[5*dpr,4*dpr]:[]);
+    if(pp.length>1){ctx.beginPath();
+      pp.forEach(function(p,i){var X=W/2+p[0]+state.panX,Y=H/2+p[1]+state.panY;
+        i?ctx.lineTo(X,Y):ctx.moveTo(X,Y);});
+      if(d.closed)ctx.closePath();ctx.stroke();}
+    ctx.setLineDash([]);
+    if(d.kind==='head'&&pp.length){var c=pp.reduce(function(s,p){return[s[0]+p[0]/pp.length,s[1]+p[1]/pp.length];},[0,0]);
+      ctx.fillStyle='#0a84ff';ctx.beginPath();
+      ctx.arc(W/2+c[0]+state.panX,H/2+c[1]+state.panY,3.4*dpr,0,7);ctx.fill();}
+    if(d.text){var tp=project([d.x,d.y],cx,cy,scale);
+      ctx.fillStyle='#ffd166';ctx.font='bold '+(12*dpr)+'px system-ui';ctx.textAlign='center';
+      ctx.fillText(d.text,W/2+tp[0]+state.panX,H/2+tp[1]+state.panY-4*dpr);}
+  });
+}
+// touch / mouse controls
+var pointers={},lastPinch=0;
+cv.addEventListener('pointerdown',function(e){pointers[e.pointerId]=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId);});
+cv.addEventListener('pointermove',function(e){
+  if(!pointers[e.pointerId])return;
+  var prev=pointers[e.pointerId];pointers[e.pointerId]=[e.clientX,e.clientY];
+  var ids=Object.keys(pointers);
+  if(ids.length===1){state.az+=(e.clientX-prev[0])*0.008;
+    state.el=Math.max(0.05,Math.min(1.5,state.el+(e.clientY-prev[1])*0.008));draw();}
+  else if(ids.length===2){
+    var a=pointers[ids[0]],b=pointers[ids[1]];
+    var dist=Math.hypot(a[0]-b[0],a[1]-b[1]);
+    if(lastPinch)state.zoom=Math.max(0.2,Math.min(12,state.zoom*dist/lastPinch));
+    lastPinch=dist;draw();}
+});
+function endPointer(e){delete pointers[e.pointerId];if(Object.keys(pointers).length<2)lastPinch=0;}
+cv.addEventListener('pointerup',endPointer);cv.addEventListener('pointercancel',endPointer);
+cv.addEventListener('wheel',function(e){e.preventDefault();
+  state.zoom=Math.max(0.2,Math.min(12,state.zoom*(e.deltaY<0?1.12:0.89)));draw();},{passive:false});
+document.getElementById('reset').onclick=function(){state.az=-0.6;state.el=0.9;state.zoom=1;state.panX=state.panY=0;draw();};
+document.getElementById('top').onclick=function(){state.az=0;state.el=1.52;draw();};
+document.getElementById('iso').onclick=function(){state.az=-0.6;state.el=0.9;draw();};
+
+function download(name,content,type){
+  var a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([content],{type:type||'application/octet-stream'}));
+  a.download=name;a.click();setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
+}
+function baseName(){return (state.fileName||'drawing').replace(/\.[^.]+$/,'');}
+function setModel(model,drawItems,bbox,fileName,note){
+  state.model=model;state.draw=drawItems;state.bbox=bbox;state.fileName=fileName;state.hidden={};
+  ['toJson','toCsvHeads','toCsvPipes','toSvg'].forEach(function(id){document.getElementById(id).disabled=false;});
+  var layers={};drawItems.forEach(function(d){layers[d.layer]=(layers[d.layer]||0)+1;});
+  document.getElementById('stats').innerHTML=
+    [['رؤوس محتملة',model.heads.length],['مواسير',model.pipes.length],
+     ['محابس/رموز',model.valves.length],['غرف/حدود',model.rooms.length],
+     ['طبقات',Object.keys(layers).length],['ملاحظات مراجعة',model.notes.length]]
+    .map(function(s){return '<div class="stat"><b>'+s[1]+'</b><span>'+s[0]+'</span></div>';}).join('');
+  document.getElementById('layers').innerHTML=Object.keys(layers).map(function(l){
+    return '<label class="layer"><input type="checkbox" checked data-layer="'+l.replace(/"/g,'&quot;')+'">'+
+      '<span>'+l+'</span><small style="margin-right:auto">'+layers[l]+' عنصر</small></label>';}).join('');
+  document.querySelectorAll('#layers input').forEach(function(cb){
+    cb.onchange=function(){state.hidden[cb.dataset.layer]=!cb.checked;draw();};});
+  say(note+(model.notes.length?'\n⚠ '+model.notes.join('\n⚠ '):''),model.notes.length?'warn':'ok');
+  document.getElementById('reset').click();
+}
+document.getElementById('toJson').onclick=function(){
+  download(baseName()+'.json',JSON.stringify(state.model,null,2),'application/json');};
+document.getElementById('toCsvHeads').onclick=function(){
+  var rows=['id,x,y,zone,confidence,needsReview,layer'].concat(state.model.heads.map(function(h){
+    return[h.id,h.x,h.y,h.zone||'',h.confidence,h.needsReview,h.layer||''].join(',');}));
+  download(baseName()+'-heads.csv','\ufeff'+rows.join('\n'),'text/csv');};
+document.getElementById('toCsvPipes').onclick=function(){
+  var rows=['id,diameterInch,type,zone,points,confidence,needsReview,layer'].concat(state.model.pipes.map(function(p){
+    return[p.id,p.diameterInch==null?'':p.diameterInch,p.type,p.zone||'',
+      '"'+p.points.map(function(pt){return pt.join(':');}).join(' ')+'"',
+      p.confidence,p.needsReview,p.layer||''].join(',');}));
+  download(baseName()+'-pipes.csv','\ufeff'+rows.join('\n'),'text/csv');};
+document.getElementById('toSvg').onclick=function(){
+  var b=state.bbox,w=b.maxX-b.minX||1,h=b.maxY-b.minY||1,pad=Math.max(w,h)*0.03;
+  var paths=state.draw.filter(function(d){return d.pts.length>1;}).map(function(d){
+    var col=d.kind==='head'?'#0a84ff':d.kind==='pipe'?'#d62828':'#666';
+    var pts=d.pts.map(function(p){return (p[0]-b.minX+pad).toFixed(2)+','+(b.maxY-p[1]+pad).toFixed(2);}).join(' ');
+    return '<polyline points="'+pts+'" fill="none" stroke="'+col+'" stroke-width="'+(Math.max(w,h)/400)+'"/>';}).join('\n');
+  download(baseName()+'.svg','<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+(w+2*pad)+' '+(h+2*pad)+'">\n'+paths+'\n</svg>','image/svg+xml');};
+
+// minimal vector-PDF extraction: inflate streams, read path operators
+function extractPdfVectors(buf){
+  var bytes=new Uint8Array(buf),text='';
+  for(var i=0;i<bytes.length;i+=8192)text+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));
+  var streams=[],re=/stream\r?\n/g,m;
+  while((m=re.exec(text))){
+    var start=m.index+m[0].length,end=text.indexOf('endstream',start);
+    if(end<0)break;
+    streams.push(bytes.subarray(start,end));
+  }
+  function inflate(data){
+    if(typeof DecompressionStream==='undefined')return Promise.resolve(null);
+    try{
+      var ds=new DecompressionStream('deflate');
+      return new Response(new Blob([data]).stream().pipeThrough(ds)).arrayBuffer()
+        .then(function(ab){return new Uint8Array(ab);}).catch(function(){return null;});
+    }catch(e){return Promise.resolve(null);}
+  }
+  return Promise.all(streams.map(function(s){
+    return inflate(s).then(function(inf){
+      var data=inf||s,out='';
+      for(var i=0;i<data.length;i+=8192)out+=String.fromCharCode.apply(null,data.subarray(i,i+8192));
+      return out;});
+  })).then(function(contents){
+    var segs=[],cur=[],color=null;
+    contents.forEach(function(c){
+      var tokens=c.match(/-?\d*\.?\d+|[A-Za-z'"]+|\[[^\]]*\]/g)||[],stack=[];
+      tokens.forEach(function(t){
+        if(/^-?\d*\.?\d+$/.test(t)){stack.push(parseFloat(t));return;}
+        if(t==='m'&&stack.length>=2){if(cur.length>1)segs.push({pts:cur,color:color});
+          cur=[[stack[stack.length-2],stack[stack.length-1]]];}
+        else if(t==='l'&&stack.length>=2)cur.push([stack[stack.length-2],stack[stack.length-1]]);
+        else if(t==='c'&&stack.length>=6)cur.push([stack[stack.length-2],stack[stack.length-1]]);
+        else if(t==='re'&&stack.length>=4){var x=stack[stack.length-4],y=stack[stack.length-3],
+          w=stack[stack.length-2],h=stack[stack.length-1];
+          segs.push({pts:[[x,y],[x+w,y],[x+w,y+h],[x,y+h],[x,y]],color:color});}
+        else if(t==='RG'&&stack.length>=3)color=stack.slice(-3);
+        else if((t==='S'||t==='s'||t==='f'||t==='B')&&cur.length>1){segs.push({pts:cur,color:color});cur=[];}
+        stack=[];
+      });
+      if(cur.length>1)segs.push({pts:cur,color:color});
+    });
+    return segs;
+  });
+}
+
+document.getElementById('file').addEventListener('change',function(e){
+  var f=e.target.files[0];if(!f)return;
+  var ext=(f.name.split('.').pop()||'').toLowerCase();
+  document.getElementById('pdfFrame').style.display='none';
+  if(ext==='dwg'){
+    say('ملف DWG صيغته مغلقة ومش بتتقرأ مباشرة في المتصفح.\nحوّله من أوتوكاد: File ← Save As ← DXF، أو أمر DXFOUT، وبعدين استورد الـDXF هنا. الخطوات الكاملة في بطاقة «ملف DWG؟» تحت.','err');
+    return;
+  }
+  if(ext==='dxf'){
+    f.text().then(function(t){
+      var parsed=parseDXF(t);
+      if(!parsed.entities.length){say('الملف اتقرأ لكن مفيش عناصر رسم معروفة فيه. اتأكد إنه DXF نصي سليم.','err');return;}
+      var r=classify(parsed,f.name);
+      setModel(r.model,r.draw,r.bbox,f.name,
+        'اتستورد '+f.name+': '+parsed.entities.length+' عنصر من '+Object.keys(parsed.layers).length+' طبقة. الدوائر الصغيرة رؤوس محتملة والخطوط الحمراء/طبقات الحريق مواسير، وكل غير مؤكد متعلم محتاج مراجعة.');
+    }).catch(function(err){say('حصلت مشكلة في قراءة الملف: '+err.message,'err');});
+    return;
+  }
+  if(ext==='json'){
+    f.text().then(function(t){
+      var model=JSON.parse(t);
+      model.heads=model.heads||[];model.pipes=model.pipes||[];model.valves=model.valves||[];
+      model.rooms=model.rooms||[];model.zones=model.zones||[];model.notes=model.notes||[];
+      model.meta=model.meta||{file:f.name};
+      var r=modelToDraw(model);
+      setModel(model,r.draw,r.bbox,f.name,'اتستورد JSON واتعرض 3D: '+model.heads.length+' رأس و'+model.pipes.length+' ماسورة.');
+    }).catch(function(err){say('ملف JSON مش سليم: '+err.message,'err');});
+    return;
+  }
+  if(ext==='pdf'){
+    f.arrayBuffer().then(function(buf){
+      return extractPdfVectors(buf).then(function(segs){
+        if(segs.length>=3){
+          var fake={entities:segs.map(function(s){
+            var red=s.color&&s.color[0]>0.6&&s.color[1]<0.4&&s.color[2]<0.4;
+            return{type:'LWPOLYLINE',layer:red?'PIPE':'PDF',color:red?1:8,pts:s.pts,
+              closed:false,x:s.pts[0][0],y:s.pts[0][1],text:''};}),layers:{}};
+          var r=classify(fake,f.name);r.model.meta.source='PDF vector import prototype';
+          r.model.notes.push('استخراج PDF فيكتور تقريبي بالمحلل المدمج — راجع المواضع قبل الاعتماد');
+          setModel(r.model,r.draw,r.bbox,f.name,
+            'اتستخرج '+segs.length+' مسار متجهي من الـPDF واتعرض 3D. تقدر تحوله JSON وCSV وSVG من قسم التحويل.');
+        }else{
+          var fr=document.getElementById('pdfFrame');
+          fr.src=URL.createObjectURL(f);fr.style.display='block';
+          say('الـPDF ده مش فيكتور واضح للمحلل المدمج (غالبًا صورة ممسوحة)، فعرضته كخلفية للمراجعة بس ومستخرجتش منه عناصر.\nللاستخراج الكامل حوّله DXF من أوتوكاد أو اطبعه PDF فيكتور بأمر PLOT وطابعة DWG To PDF.','warn');
+        }
+      });
+    }).catch(function(err){say('حصلت مشكلة في قراءة الـPDF: '+err.message,'err');});
+    return;
+  }
+  say('الصيغة دي مش مدعومة. المدعوم: DXF وPDF وJSON، وDWG يتحول DXF من أوتوكاد الأول.','err');
+});
+resize();
+</script>
+</body>
+</html>
